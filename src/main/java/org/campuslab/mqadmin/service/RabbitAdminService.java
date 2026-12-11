@@ -1,15 +1,18 @@
 package org.campuslab.mqadmin.service;
 
+import java.util.List;
 import java.util.function.Supplier;
 
 import org.campuslab.mqadmin.dto.BindingRequest;
 import org.campuslab.mqadmin.dto.BindingResponse;
 import org.campuslab.mqadmin.dto.ExchangeRequest;
 import org.campuslab.mqadmin.dto.ExchangeResponse;
+import org.campuslab.mqadmin.dto.ExchangeSummary;
 import org.campuslab.mqadmin.dto.PurgeResponse;
 import org.campuslab.mqadmin.dto.QueueInfoResponse;
 import org.campuslab.mqadmin.dto.QueueRequest;
 import org.campuslab.mqadmin.dto.QueueResponse;
+import org.campuslab.mqadmin.dto.QueueSummary;
 import org.campuslab.mqadmin.dto.QueueType;
 import org.campuslab.mqadmin.exception.InvalidConfigurationException;
 import org.campuslab.mqadmin.exception.ResourceConflictException;
@@ -44,10 +47,12 @@ public class RabbitAdminService {
 
     private final AmqpAdmin amqpAdmin;
     private final RabbitTemplate rabbitTemplate;
+    private final RabbitManagementClient management;
 
-    public RabbitAdminService(AmqpAdmin amqpAdmin, RabbitTemplate rabbitTemplate) {
+    public RabbitAdminService(AmqpAdmin amqpAdmin, RabbitTemplate rabbitTemplate, RabbitManagementClient management) {
         this.amqpAdmin = amqpAdmin;
         this.rabbitTemplate = rabbitTemplate;
+        this.management = management;
     }
 
     // ---------- Colas ----------
@@ -74,6 +79,47 @@ public class RabbitAdminService {
         return execute(() -> {
             QueueInformation info = requireQueue(name);
             return new QueueInfoResponse(info.getName(), info.getMessageCount(), info.getConsumerCount());
+        });
+    }
+
+    /** Lista todas las colas con su configuración y estado (vía la API de management). */
+    public List<QueueSummary> listQueues() {
+        return management.queues();
+    }
+
+    /**
+     * Reemplaza la configuración de una cola. RabbitMQ no permite cambiar los argumentos de una cola
+     * ya declarada, así que se elimina y se vuelve a crear con la nueva configuración, conservando sus
+     * bindings. Para no perder mensajes ni cortar consumidores, solo se permite con la cola vacía y sin consumidores.
+     */
+    public QueueResponse updateQueue(String name, QueueRequest request) {
+        if (!name.equals(request.name())) {
+            throw new InvalidConfigurationException(
+                    "El nombre del cuerpo ('" + request.name() + "') no coincide con el de la ruta ('" + name + "')");
+        }
+        return execute(() -> {
+            QueueInformation info = requireQueue(name);
+            if (info.getMessageCount() > 0 || info.getConsumerCount() > 0) {
+                throw new ResourceConflictException("La cola '" + name + "' tiene " + info.getMessageCount()
+                        + " mensajes y " + info.getConsumerCount()
+                        + " consumidores: vacíala y detén sus consumidores antes de modificarla");
+            }
+            String deadLetterExchange = request.deadLetterExchange();
+            if (deadLetterExchange != null && !exchangeExists(deadLetterExchange)) {
+                throw new InvalidConfigurationException(
+                        "El dead letter exchange '" + deadLetterExchange + "' no existe: créalo antes que la cola");
+            }
+
+            List<BindingResponse> bindings = management.queueBindings(name);
+            amqpAdmin.deleteQueue(name);
+            amqpAdmin.declareQueue(toQueue(request));
+            for (BindingResponse binding : bindings) {
+                amqpAdmin.declareBinding(new Binding(name, DestinationType.QUEUE, binding.exchange(),
+                        binding.routingKey(), null));
+            }
+            log.info("Cola actualizada: {} (tipo={}, {} bindings conservados)", name, request.type(), bindings.size());
+            return new QueueResponse(name, request.durable(), request.autoDelete(), request.type(),
+                    request.messageTtlMs(), request.maxLength(), deadLetterExchange, request.deadLetterRoutingKey());
         });
     }
 
@@ -108,6 +154,16 @@ public class RabbitAdminService {
             log.info("Exchange creado: {} (tipo={})", request.name(), request.type());
             return new ExchangeResponse(request.name(), request.type(), request.durable(), request.autoDelete());
         });
+    }
+
+    /** Lista los exchanges propios (sin el por defecto ni los amq.*). */
+    public List<ExchangeSummary> listExchanges() {
+        return management.exchanges();
+    }
+
+    public ExchangeSummary getExchange(String name) {
+        return management.exchange(name)
+                .orElseThrow(() -> new ResourceNotFoundException("El exchange '" + name + "' no existe"));
     }
 
     public void deleteExchange(String name) {

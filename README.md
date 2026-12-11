@@ -24,10 +24,14 @@ Base: `/api/mq` · todos requieren `Authorization: Bearer <JWT>` con el rol `ADM
 
 | Verbo | Ruta | Qué hace | Éxito | Errores |
 |---|---|---|---|---|
+| `GET` | `/queues` | Lista las colas con su configuración (tipo, TTL, dead letter...) y estado | `200` | `503` |
 | `POST` | `/queues` | Crea una cola | `201` + `Location` | `400` datos inválidos · `409` ya existe · `422` DLX inexistente |
+| `PUT` | `/queues/{name}` | Reemplaza la configuración de la cola (la recrea conservando sus bindings; solo si está vacía y sin consumidores) | `200` | `400` · `404` · `409` tiene mensajes o consumidores · `422` nombre del cuerpo distinto al de la ruta o DLX inexistente |
 | `GET` | `/queues/{name}` | Mensajes pendientes y consumidores | `200` | `404` |
 | `DELETE` | `/queues/{name}` | Elimina la cola | `204` | `404` |
 | `DELETE` | `/queues/{name}/messages` | Vacía la cola sin eliminarla | `200` (`purgedMessages`) | `404` |
+| `GET` | `/exchanges` | Lista los exchanges propios (sin el por defecto ni los `amq.*`) | `200` | `503` |
+| `GET` | `/exchanges/{name}` | Tipo y opciones de un exchange | `200` | `400` · `404` |
 | `POST` | `/exchanges` | Crea un exchange (`DIRECT`, `TOPIC`, `FANOUT`, `HEADERS`) | `201` + `Location` | `400` · `409` |
 | `DELETE` | `/exchanges/{name}` | Elimina el exchange (no los `amq.*`) | `204` | `400` · `404` |
 | `POST` | `/bindings` | Enlaza cola ↔ exchange con una routing key (idempotente) | `201` | `400` · `404` cola/exchange inexistente |
@@ -35,7 +39,9 @@ Base: `/api/mq` · todos requieren `Authorization: Bearer <JWT>` con el rol `ADM
 
 Sin token `401`; con token sin rol `ADMIN` `403`; RabbitMQ caído `503`. Errores del cliente que detecta Spring: tipo de contenido que no es JSON `415`, verbo no permitido `405`, ruta inexistente `404` (nunca un `500`).
 
-> Por AMQP RabbitMQ **no permite listar** colas ni exchanges ni leer su configuración (solo el estado de una cola concreta). Para eso existe la Management UI (`:15672`).
+> Por AMQP RabbitMQ **no permite listar** colas ni exchanges ni leer su configuración, así que los `GET` de listado y de exchange usan la **API HTTP de management** (`:15672`, mismas credenciales; `RabbitManagementClient`, solo lectura). Toda escritura sigue pasando por AMQP en `RabbitAdminService`.
+>
+> `PUT` no existe para exchanges ni bindings: el tipo de un exchange no se puede cambiar y un binding no tiene atributos que modificar (se elimina y se crea otro). Para una cola, RabbitMQ tampoco permite cambiar los argumentos de una ya declarada, por eso el `PUT` la recrea; se rechaza con `409` si tiene mensajes o consumidores, para no perder datos.
 
 ### Ejemplos
 
@@ -129,7 +135,9 @@ mvn spring-boot:run
 | Variable | Por defecto | Uso |
 |---|---|---|
 | `RABBITMQ_HOST` / `RABBITMQ_PORT` | `localhost` / `5672` | Broker |
-| `RABBITMQ_USER` / `RABBITMQ_PASS` | `campuslab` / `campuslab` | Credenciales |
+| `RABBITMQ_USER` / `RABBITMQ_PASS` | `campuslab` / `campuslab` | Credenciales (AMQP y management) |
+| `RABBITMQ_MGMT_URL` | `http://localhost:15672` | API de management, para los listados |
+| `RABBITMQ_VHOST` | `/` | Virtual host |
 | `SPRING_RABBITMQ_ADDRESSES` | — | Clúster: `localhost:5672,localhost:5673` (reemplaza host/port) |
 | `TENANT_ID` | `changeme` | Tenant de Azure AD que emite el JWT |
 | `SERVER_PORT` | `8085` | Puerto HTTP |
@@ -144,3 +152,8 @@ mvn test
 
 Los tests unitarios y de capa web no necesitan broker. `RabbitAdminBrokerTest` prueba la API contra un RabbitMQ real y se omite solo si no hay uno en `localhost:5672` (`docker compose up -d` en `campuslab-infra/mq`).
 # ms-campuslab-mq-admin
+
+## Documentación de la entrega
+
+- [Matriz de funcionalidades](docs/matriz-funcionalidades.md): estado, componente y evidencia de cada funcionalidad del proyecto.
+- [Resultado de pruebas](docs/resultado-pruebas.md)

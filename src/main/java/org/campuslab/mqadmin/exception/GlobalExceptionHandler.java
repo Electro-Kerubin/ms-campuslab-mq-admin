@@ -13,6 +13,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.BindException;
+import org.springframework.validation.method.ParameterErrors;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
@@ -44,6 +45,14 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, Object>> handleMethodValidation(HandlerMethodValidationException ex) {
         Map<String, String> errors = new LinkedHashMap<>();
         ex.getAllValidationResults().forEach(result -> {
+            // Cuerpo validado junto con una variable de ruta (PUT): cada error se reporta bajo su campo, como en un POST
+            if (result instanceof ParameterErrors parameterErrors) {
+                parameterErrors.getFieldErrors().forEach(e -> errors.merge(e.getField(),
+                        String.valueOf(e.getDefaultMessage()), GlobalExceptionHandler::join));
+                parameterErrors.getGlobalErrors().forEach(e -> errors.merge(e.getObjectName(),
+                        String.valueOf(e.getDefaultMessage()), GlobalExceptionHandler::join));
+                return;
+            }
             String parameter = result.getMethodParameter().getParameterName();
             result.getResolvableErrors().forEach(error ->
                     errors.merge(parameter == null ? "request" : parameter,

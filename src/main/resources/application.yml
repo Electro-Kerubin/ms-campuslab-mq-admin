@@ -10,6 +10,7 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USER:campuslab}
     password: ${RABBITMQ_PASS:campuslab}
+    virtual-host: ${RABBITMQ_VHOST:/}
 
   # --- Seguridad: validación del JWT emitido por Azure AD ---
   security:
@@ -18,6 +19,12 @@ spring:
         jwt:
           # Se configura por variable de entorno (TENANT_ID de Azure AD)
           issuer-uri: https://login.microsoftonline.com/${TENANT_ID:changeme}/v2.0
+
+# API HTTP de management de RabbitMQ: sirve para listar colas y exchanges, que por AMQP no se puede.
+# Usa las mismas credenciales que AMQP.
+campuslab:
+  rabbitmq:
+    management-url: ${RABBITMQ_MGMT_URL:http://localhost:15672}
 
 # Documentación de la API: http://localhost:8085/swagger-ui.html
 springdoc:
