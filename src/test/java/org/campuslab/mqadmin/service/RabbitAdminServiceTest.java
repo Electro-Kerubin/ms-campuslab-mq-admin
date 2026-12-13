@@ -45,11 +45,12 @@ class RabbitAdminServiceTest {
 
     private final AmqpAdmin amqpAdmin = mock(AmqpAdmin.class);
     private final RabbitTemplate rabbitTemplate = mock(RabbitTemplate.class);
+    private final RabbitManagementClient management = mock(RabbitManagementClient.class);
     private RabbitAdminService service;
 
     @BeforeEach
     void setUp() {
-        service = new RabbitAdminService(amqpAdmin, rabbitTemplate);
+        service = new RabbitAdminService(amqpAdmin, rabbitTemplate, management);
     }
 
     // ---------- Colas ----------
